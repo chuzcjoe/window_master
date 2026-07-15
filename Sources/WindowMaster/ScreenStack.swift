@@ -16,6 +16,15 @@ final class ScreenStack {
     private let model = SwitcherModel()
     /// 程序自己批量收放窗口时,短暂忽略焦点回调,避免把中间状态当成用户切换
     private var focusHandlingSuspendedUntil = Date.distantPast
+    /// 每次切换递增；延迟回调只处理最新一次点击，避免快速点击时旧动画覆盖新状态。
+    private var transitionRevision: UInt = 0
+
+    /// 跨应用切换时先等目标应用真正成为前台，再恢复它的窗口，避免窗口先以
+    /// “未激活”样式出现、随后又重绘成激活样式所造成的闪烁。
+    private static let activationPollInterval: TimeInterval = 0.016
+    private static let maximumActivationWait: TimeInterval = 0.16
+    private static let revealSettleDelay: TimeInterval = 0.06
+    private static let backgroundCleanupDelay: TimeInterval = 0.10
 
     var count: Int { order.count }
 
@@ -102,6 +111,7 @@ final class ScreenStack {
 
     func restore() {
         guard isActive else { return }
+        cancelPendingTransition()
         panel.hide()
         focusObserver.stop()
         suspendFocusHandling(for: 1.5)
@@ -120,7 +130,9 @@ final class ScreenStack {
 
     private func selectWindow(_ id: CGWindowID) {
         guard isActive, let window = entries[id] else { return }
-        suspendFocusHandling()
+        cancelPendingTransition()
+        let revision = transitionRevision
+        suspendFocusHandling(for: 0.9)
 
         if id == model.activeID, !window.isMinimized {
             // 再点一次当前窗口:收起,回到清空状态
@@ -129,26 +141,73 @@ final class ScreenStack {
             return
         }
 
-        // 先收起上一个,再展开新的
-        if let currentID = model.activeID, currentID != id {
-            entries[currentID]?.setMinimized(true)
+        // 卡片先立即响应。窗口要等所属应用成为前台后再恢复，避免非激活/激活
+        // 两种外观在极短时间内连续绘制而闪一下。
+        model.activeID = id
+        activateApplication(for: window)
+        let activationDeadline = Date().addingTimeInterval(Self.maximumActivationWait)
+        revealWindowWhenApplicationIsReady(id: id,
+                                           revision: revision,
+                                           deadline: activationDeadline)
+    }
+
+    private func revealWindowWhenApplicationIsReady(id: CGWindowID,
+                                                     revision: UInt,
+                                                     deadline: Date) {
+        guard isCurrentTransition(revision, targetID: id),
+              let target = entries[id] else { return }
+
+        let app = NSRunningApplication(processIdentifier: target.pid)
+        guard app == nil || app?.isActive == true || Date() >= deadline else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.activationPollInterval) { [weak self] in
+                self?.revealWindowWhenApplicationIsReady(id: id,
+                                                         revision: revision,
+                                                         deadline: deadline)
+            }
+            return
         }
-        window.setMinimized(false)
-        window.raise()
-        if let app = NSRunningApplication(processIdentifier: window.pid) {
-            if #available(macOS 14.0, *) {
-                app.activate()
-            } else {
-                app.activate(options: [])
+
+        target.setMinimized(false)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.revealSettleDelay) { [weak self] in
+            guard let self,
+                  self.isCurrentTransition(revision, targetID: id),
+                  let target = self.entries[id] else { return }
+
+            target.raise()
+
+            // 目标窗口已经位于最前，此时旧窗口的最小化动画会发生在它后面。
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.backgroundCleanupDelay) { [weak self] in
+                guard let self, self.isCurrentTransition(revision, targetID: id) else { return }
+                for (otherID, otherWindow) in self.entries where otherID != id && !otherWindow.isMinimized {
+                    otherWindow.setMinimized(true)
+                }
             }
         }
-        model.activeID = id
+    }
+
+    private func activateApplication(for window: AXWindow) {
+        guard let app = NSRunningApplication(processIdentifier: window.pid) else { return }
+        if #available(macOS 14.0, *) {
+            app.activate()
+        } else {
+            app.activate(options: [])
+        }
+    }
+
+    private func cancelPendingTransition() {
+        transitionRevision &+= 1
+    }
+
+    private func isCurrentTransition(_ revision: UInt, targetID: CGWindowID) -> Bool {
+        isActive && transitionRevision == revision && model.activeID == targetID && entries[targetID] != nil
     }
 
     /// 用户绕过缩略图把某个堆叠窗口调出来(Dock、Cmd-Tab)时,维持"同时只开一个"的约定
     private func handleFocusChange(_ id: CGWindowID?) {
         guard isActive, Date() > focusHandlingSuspendedUntil else { return }
         guard let id, entries[id] != nil, id != model.activeID else { return }
+        cancelPendingTransition()
         if let currentID = model.activeID {
             entries[currentID]?.setMinimized(true)
         }

@@ -102,6 +102,7 @@ private struct ThumbnailView: View {
                         .stroke(isActive ? Color(red: 0.04, green: 0.52, blue: 1.0) : Color.black.opacity(0.12),
                                 lineWidth: isActive ? 2 : 1)
                 )
+                .animation(.easeInOut(duration: 0.20), value: isActive)
                 .scaleEffect(scale, anchor: .center)
                 .frame(width: width, height: height)
                 .shadow(color: .black.opacity(lifted ? 0.32 : 0.22), radius: isDragging ? 12 : (hovering ? 8 : 4), y: lifted ? 6 : 2)
