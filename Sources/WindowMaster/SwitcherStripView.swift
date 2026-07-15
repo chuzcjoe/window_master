@@ -1,0 +1,163 @@
+import SwiftUI
+
+/// 缩略图切换条的基准布局常量(实际尺寸 = 基准 × AppSettings.thumbnailScale)
+enum SwitcherMetrics {
+    static let baseCardWidth: CGFloat = 76
+    static let baseCardHeight: CGFloat = 40
+    static let baseAppIconSize: CGFloat = 32
+    static let spacing: CGFloat = 6
+    static let padding: CGFloat = 6
+}
+
+/// 左上角的缩略图切换条,对应设计稿 Window Stack Manager.dc.html。
+/// 支持拖动卡片重新排序;高度由菜单里的滑块实时调节。
+struct SwitcherStripView: View {
+    @ObservedObject var model: SwitcherModel
+    @ObservedObject private var settings = AppSettings.shared
+    @State private var draggingID: CGWindowID?
+    @State private var dragStartIndex: Int?
+    @State private var dragOffset: CGFloat = 0
+
+    private var scale: CGFloat { settings.thumbnailScale }
+    private var cardWidth: CGFloat { SwitcherMetrics.baseCardWidth * scale }
+    /// 每张卡片占据的水平步进(卡片宽 + 间距)
+    private var slotWidth: CGFloat { cardWidth + SwitcherMetrics.spacing }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: SwitcherMetrics.spacing) {
+            ForEach(model.items) { item in
+                ThumbnailView(item: item,
+                              isActive: item.id == model.activeID,
+                              isDragging: item.id == draggingID,
+                              scale: scale) {
+                    model.select(item.id)
+                }
+                .offset(x: item.id == draggingID ? dragOffset : 0)
+                .zIndex(item.id == draggingID ? 1 : 0)
+                .gesture(dragGesture(for: item))
+            }
+        }
+        .padding(SwitcherMetrics.padding)
+        .fixedSize()
+    }
+
+    private func dragGesture(for item: SwitcherItem) -> some Gesture {
+        // 关键:用 .global 坐标系。默认的 .local 坐标系会随卡片在 HStack 里的
+        // 布局位置移动 —— 一旦重排,被拖卡片的本地原点跳一个槽位,手不动 translation
+        // 也会跳变,从而反复触发反向 move,两张卡片黏在一起来回抖动。
+        DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .onChanged { value in
+                if draggingID != item.id {
+                    draggingID = item.id
+                    dragStartIndex = model.items.firstIndex(where: { $0.id == item.id })
+                }
+                // 目标位置只由「固定的起始下标 + 绝对位移」决定,
+                // 不用会随交换变化的当前下标,否则会左右横跳。
+                guard let start = dragStartIndex else { return }
+                let current = model.items.firstIndex(where: { $0.id == item.id }) ?? start
+                // 滞后:处在某个槽位后,需要多越过 hysteresis 个槽宽才切到下一槽,
+                // 避免指针恰好停在半个槽位边界上时反复翻。
+                let hysteresis: CGFloat = 0.2
+                let currentShift = CGFloat(current - start)
+                let raw = value.translation.width / slotWidth
+                let biased = raw > currentShift ? raw - hysteresis : raw + hysteresis
+                let shift = Int(biased.rounded())
+                let target = min(max(start + shift, 0), model.items.count - 1)
+                if current != target {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        model.move(id: item.id, to: target)
+                    }
+                }
+                // 卡片现处于 target 槽位,其基准相对起点移动了 (target-start) 个槽位,补偿掉即停在指针下
+                dragOffset = value.translation.width - CGFloat(target - start) * slotWidth
+            }
+            .onEnded { _ in
+                draggingID = nil
+                dragStartIndex = nil
+                dragOffset = 0
+            }
+    }
+}
+
+private struct ThumbnailView: View {
+    let item: SwitcherItem
+    let isActive: Bool
+    let isDragging: Bool
+    let scale: CGFloat
+    let action: () -> Void
+    @State private var hovering = false
+
+    private var lifted: Bool { hovering || isDragging }
+    private var width: CGFloat { SwitcherMetrics.baseCardWidth * scale }
+    private var height: CGFloat { SwitcherMetrics.baseCardHeight * scale }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            // 卡片按基准尺寸绘制,再整体缩放,内部元素比例保持不变;外层 frame 预留缩放后的布局尺寸
+            card
+                .frame(width: SwitcherMetrics.baseCardWidth, height: SwitcherMetrics.baseCardHeight)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(isActive ? Color(red: 0.04, green: 0.52, blue: 1.0) : Color.black.opacity(0.12),
+                                lineWidth: isActive ? 2 : 1)
+                )
+                .scaleEffect(scale, anchor: .center)
+                .frame(width: width, height: height)
+                .shadow(color: .black.opacity(lifted ? 0.32 : 0.22), radius: isDragging ? 12 : (hovering ? 8 : 4), y: lifted ? 6 : 2)
+                .scaleEffect(isDragging ? 1.05 : 1)
+                .offset(y: hovering && !isDragging ? -2 : 0)
+                .animation(.easeOut(duration: 0.15), value: hovering)
+                .animation(.easeOut(duration: 0.15), value: isDragging)
+            Text(item.appName)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(.white.opacity(0.92))
+                .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
+                .lineLimit(1)
+                .frame(maxWidth: width)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: action)
+        .onHover { hovering = $0 }
+        .help(item.title.isEmpty ? item.appName : item.title)
+    }
+
+    /// 迷你窗口卡片:红绿灯标题栏 + 骨架内容 + 右下角 app 图标
+    private var card: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                Circle().fill(Color(red: 1.0, green: 0.37, blue: 0.34)).frame(width: 3.5, height: 3.5)
+                Circle().fill(Color(red: 1.0, green: 0.74, blue: 0.18)).frame(width: 3.5, height: 3.5)
+                Circle().fill(Color(red: 0.16, green: 0.78, blue: 0.25)).frame(width: 3.5, height: 3.5)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 8)
+            .background(LinearGradient(colors: [Color(white: 0.96), Color(white: 0.91)],
+                                       startPoint: .top, endPoint: .bottom))
+
+            ZStack(alignment: .bottomTrailing) {
+                Color.white
+                VStack(alignment: .leading, spacing: 3) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color(white: 0.89)).frame(width: 32, height: 4)
+                    RoundedRectangle(cornerRadius: 2).fill(Color(white: 0.93)).frame(width: 46, height: 4)
+                    Spacer(minLength: 0)
+                }
+                .padding(5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Group {
+                    if let icon = item.icon {
+                        Image(nsImage: icon).resizable().interpolation(.high)
+                    } else {
+                        RoundedRectangle(cornerRadius: 4).fill(Color.gray)
+                    }
+                }
+                // 内容区高 32pt；图标同高可完整显示，右侧仍保留原有 3pt 留白。
+                .frame(width: SwitcherMetrics.baseAppIconSize,
+                       height: SwitcherMetrics.baseAppIconSize)
+                .padding(.trailing, 3)
+            }
+        }
+    }
+}
