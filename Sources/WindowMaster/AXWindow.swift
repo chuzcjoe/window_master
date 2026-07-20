@@ -83,9 +83,24 @@ struct AXWindow {
         (AX.value(of: element, kAXMinimizedAttribute) as? Bool) ?? false
     }
 
+    /// 窗口当前的全局框架(CG 坐标,左上原点);查询失败返回 nil
+    var frame: CGRect? {
+        guard let origin = AX.point(of: element, kAXPositionAttribute),
+              let size = AX.size(of: element, kAXSizeAttribute) else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+
     func setMinimized(_ minimized: Bool) {
         _ = AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString,
                                          minimized ? kCFBooleanTrue : kCFBooleanFalse)
+    }
+
+    /// 等同于点击窗口左上角的关闭按钮。是否真正关闭(例如有未保存文档时)
+    /// 仍由所属应用决定。
+    @discardableResult
+    func requestClose() -> Bool {
+        guard let closeButton = AX.element(of: element, kAXCloseButtonAttribute) else { return false }
+        return AXUIElementPerformAction(closeButton, kAXPressAction as CFString) == .success
     }
 
     /// 把窗口提到本应用窗口的最前(需配合激活应用才能跨应用置前)

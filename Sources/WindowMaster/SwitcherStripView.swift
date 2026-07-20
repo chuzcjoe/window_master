@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// 缩略图切换条的基准布局常量(实际尺寸 = 基准 × AppSettings.thumbnailScale)
@@ -29,9 +30,10 @@ struct SwitcherStripView: View {
                 ThumbnailView(item: item,
                               isActive: item.id == model.activeID,
                               isDragging: item.id == draggingID,
-                              scale: scale) {
-                    model.select(item.id)
-                }
+                              scale: scale,
+                              action: { model.select(item.id) },
+                              closeAction: { model.close(item.id) },
+                              ungroupAction: { model.ungroup(item.id) })
                 .offset(x: item.id == draggingID ? dragOffset : 0)
                 .zIndex(item.id == draggingID ? 1 : 0)
                 .gesture(dragGesture(for: item))
@@ -85,6 +87,8 @@ private struct ThumbnailView: View {
     let isDragging: Bool
     let scale: CGFloat
     let action: () -> Void
+    let closeAction: () -> Void
+    let ungroupAction: () -> Void
     @State private var hovering = false
 
     private var lifted: Bool { hovering || isDragging }
@@ -118,6 +122,10 @@ private struct ThumbnailView: View {
                 .frame(maxWidth: width)
         }
         .contentShape(Rectangle())
+        .overlay(
+            SecondaryClickMenuCatcher(closeAction: closeAction,
+                                      ungroupAction: ungroupAction)
+        )
         .onTapGesture(perform: action)
         .onHover { hovering = $0 }
         .help(item.title.isEmpty ? item.appName : item.title)
@@ -160,5 +168,91 @@ private struct ThumbnailView: View {
                 .padding(.trailing, 3)
             }
         }
+    }
+}
+
+/// SwiftUI contextMenu 在 nonactivating NSPanel 中会和外层 DragGesture 争抢
+/// 次要点击。这里直接接住 AppKit 的右键事件；普通点击、悬停和拖动都返回 nil，
+/// 继续由下层 SwiftUI 视图处理。
+private struct SecondaryClickMenuCatcher: NSViewRepresentable {
+    let closeAction: () -> Void
+    let ungroupAction: () -> Void
+
+    func makeNSView(context: Context) -> SecondaryClickCatcherView {
+        let view = SecondaryClickCatcherView()
+        view.updateActions(close: closeAction, ungroup: ungroupAction)
+        return view
+    }
+
+    func updateNSView(_ nsView: SecondaryClickCatcherView, context: Context) {
+        nsView.updateActions(close: closeAction, ungroup: ungroupAction)
+    }
+}
+
+private final class SecondaryClickCatcherView: NSView {
+    private let menuTarget = SecondaryClickMenuTarget()
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func updateActions(close: @escaping () -> Void, ungroup: @escaping () -> Void) {
+        menuTarget.closeAction = close
+        menuTarget.ungroupAction = ungroup
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard bounds.contains(point), let event = NSApp.currentEvent else { return nil }
+        switch event.type {
+        case .rightMouseDown, .rightMouseUp:
+            return self
+        case .leftMouseDown, .leftMouseUp:
+            return event.modifierFlags.contains(.control) ? self : nil
+        default:
+            return nil
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        showMenu(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard event.modifierFlags.contains(.control) else {
+            super.mouseDown(with: event)
+            return
+        }
+        showMenu(with: event)
+    }
+
+    private func showMenu(with event: NSEvent) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let closeItem = NSMenuItem(title: "关闭窗口",
+                                   action: #selector(SecondaryClickMenuTarget.performClose),
+                                   keyEquivalent: "")
+        closeItem.target = menuTarget
+        menu.addItem(closeItem)
+        menu.addItem(.separator())
+
+        let ungroupItem = NSMenuItem(title: "取消分组",
+                                     action: #selector(SecondaryClickMenuTarget.performUngroup),
+                                     keyEquivalent: "")
+        ungroupItem.target = menuTarget
+        menu.addItem(ungroupItem)
+
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+}
+
+private final class SecondaryClickMenuTarget: NSObject {
+    var closeAction: () -> Void = {}
+    var ungroupAction: () -> Void = {}
+
+    @objc func performClose() {
+        closeAction()
+    }
+
+    @objc func performUngroup() {
+        ungroupAction()
     }
 }

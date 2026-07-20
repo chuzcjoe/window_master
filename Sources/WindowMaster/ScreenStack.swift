@@ -31,6 +31,8 @@ final class ScreenStack {
     init(screen: NSScreen) {
         self.screen = screen
         model.onSelect = { [weak self] id in self?.selectWindow(id) }
+        model.onClose = { [weak self] id in self?.closeWindow(id) }
+        model.onUngroup = { [weak self] id in self?.ungroupWindow(id) }
         model.onReorder = { [weak self] ids in self?.applyReorder(ids) }
     }
 
@@ -179,8 +181,17 @@ final class ScreenStack {
             // 目标窗口已经位于最前，此时旧窗口的最小化动画会发生在它后面。
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.backgroundCleanupDelay) { [weak self] in
                 guard let self, self.isCurrentTransition(revision, targetID: id) else { return }
+                var departed: [CGWindowID] = []
                 for (otherID, otherWindow) in self.entries where otherID != id && !otherWindow.isMinimized {
-                    otherWindow.setMinimized(true)
+                    if self.isStillOnManagedScreen(otherWindow) {
+                        otherWindow.setMinimized(true)
+                    } else {
+                        // 已被拖到其他显示器的窗口不动它,请它出栈。
+                        departed.append(otherID)
+                    }
+                }
+                for departedID in departed {
+                    self.removeWindow(departedID)
                 }
             }
         }
@@ -203,10 +214,67 @@ final class ScreenStack {
         isActive && transitionRevision == revision && model.activeID == targetID && entries[targetID] != nil
     }
 
+    // MARK: - Tab 上下文操作
+
+    private func closeWindow(_ id: CGWindowID) {
+        guard isActive, let window = entries[id] else { return }
+        cancelPendingTransition()
+        suspendFocusHandling(for: 0.9)
+        // 销毁通知到达后 removeWindow 会刷新 Tab；若应用弹出保存确认，
+        // 窗口仍留在堆栈中，避免提前丢失控制。
+        window.requestClose()
+    }
+
+    private func ungroupWindow(_ id: CGWindowID) {
+        guard isActive, let window = entries.removeValue(forKey: id) else { return }
+        cancelPendingTransition()
+        suspendFocusHandling(for: 0.9)
+        order.removeAll { $0 == id }
+
+        let remainingActiveID = model.activeID == id ? nil : model.activeID
+        model.activeID = remainingActiveID
+
+        // 被移出的窗口立即恢复，后续不再由本 ScreenStack 最小化或监听。
+        window.setMinimized(false)
+        activateApplication(for: window)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.revealSettleDelay) {
+            window.raise()
+        }
+
+        if entries.count <= 1 {
+            // 保持现有约定：受控窗口不足两个时结束本屏幕的堆栈。
+            restore()
+            return
+        }
+
+        // FocusObserver 之前仍登记着被移出的窗口，按剩余成员重建监听。
+        startObserving()
+        refreshModel(activeID: remainingActiveID)
+        schedulePanelRefresh()
+        onStateChange?()
+    }
+
+    /// 堆叠只登记堆叠那一刻位于本屏幕的窗口,但之后用户可能把窗口拖去别的
+    /// 显示器。这样的窗口不再归本堆叠管:聚焦它不应收起本屏幕展开的窗口,
+    /// 清理时也不应把它最小化。
+    private func isStillOnManagedScreen(_ window: AXWindow) -> Bool {
+        guard let frame = window.frame else { return true } // 查询失败按"仍在"处理,避免误踢
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        return ScreenGeometry.cgFrame(of: screen).contains(center)
+    }
+
     /// 用户绕过缩略图把某个堆叠窗口调出来(Dock、Cmd-Tab)时,维持"同时只开一个"的约定
     private func handleFocusChange(_ id: CGWindowID?) {
         guard isActive, Date() > focusHandlingSuspendedUntil else { return }
-        guard let id, entries[id] != nil, id != model.activeID else { return }
+        guard let id, let window = entries[id], id != model.activeID else { return }
+        // Chromium 系应用激活时可能把仍处于最小化的窗口报成焦点窗口;真被用户
+        // 调出的窗口此刻必然已不是最小化状态,幻影事件直接忽略。
+        guard !window.isMinimized else { return }
+        // 已被拖到其他显示器的窗口:请它出栈,并且不动本屏幕当前展开的窗口。
+        guard isStillOnManagedScreen(window) else {
+            removeWindow(id)
+            return
+        }
         cancelPendingTransition()
         if let currentID = model.activeID {
             entries[currentID]?.setMinimized(true)

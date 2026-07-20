@@ -13,11 +13,21 @@ final class SwitcherModel: ObservableObject {
     @Published var items: [SwitcherItem] = []
     @Published var activeID: CGWindowID?
     var onSelect: ((CGWindowID) -> Void)?
+    var onClose: ((CGWindowID) -> Void)?
+    var onUngroup: ((CGWindowID) -> Void)?
     /// 用户拖动缩略图重排后回调新的 id 顺序,由 ScreenStack 写回 order
     var onReorder: (([CGWindowID]) -> Void)?
 
     func select(_ id: CGWindowID) {
         onSelect?(id)
+    }
+
+    func close(_ id: CGWindowID) {
+        onClose?(id)
+    }
+
+    func ungroup(_ id: CGWindowID) {
+        onUngroup?(id)
     }
 
     /// 把某张卡片移到目标下标,并把新顺序通知出去
