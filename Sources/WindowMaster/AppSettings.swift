@@ -24,7 +24,7 @@ enum StripCorner: String, CaseIterable {
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
-    static let minHeight: CGFloat = 28
+    static let minHeight: CGFloat = 16
     static let maxHeight: CGFloat = 96
     static let defaultHeight: CGFloat = 40
 

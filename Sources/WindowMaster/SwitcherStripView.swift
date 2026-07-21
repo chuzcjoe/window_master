@@ -5,7 +5,11 @@ import SwiftUI
 enum SwitcherMetrics {
     static let baseCardWidth: CGFloat = 76
     static let baseCardHeight: CGFloat = 40
+    static let baseTitleBarHeight: CGFloat = 8
     static let baseAppIconSize: CGFloat = 32
+    /// 图标最终显示尺寸的硬上限；卡片继续放大时图标不再同比膨胀。
+    static let maxAppIconDisplaySize: CGFloat = 48
+    static let baseAppIconInset: CGFloat = 3
     static let spacing: CGFloat = 6
     static let padding: CGFloat = 6
 }
@@ -21,11 +25,15 @@ struct SwitcherStripView: View {
 
     private var scale: CGFloat { settings.thumbnailScale }
     private var cardWidth: CGFloat { SwitcherMetrics.baseCardWidth * scale }
+    /// 缩小时连同间距和外围留白一起收紧；放大时不额外扩大空隙。
+    private var compactScale: CGFloat { min(scale, 1) }
+    private var spacing: CGFloat { max(2, SwitcherMetrics.spacing * compactScale) }
+    private var padding: CGFloat { max(2, SwitcherMetrics.padding * compactScale) }
     /// 每张卡片占据的水平步进(卡片宽 + 间距)
-    private var slotWidth: CGFloat { cardWidth + SwitcherMetrics.spacing }
+    private var slotWidth: CGFloat { cardWidth + spacing }
 
     var body: some View {
-        HStack(alignment: .top, spacing: SwitcherMetrics.spacing) {
+        HStack(alignment: .top, spacing: spacing) {
             ForEach(model.items) { item in
                 ThumbnailView(item: item,
                               isActive: item.id == model.activeID,
@@ -39,7 +47,7 @@ struct SwitcherStripView: View {
                 .gesture(dragGesture(for: item))
             }
         }
-        .padding(SwitcherMetrics.padding)
+        .padding(padding)
         .fixedSize()
     }
 
@@ -94,9 +102,23 @@ private struct ThumbnailView: View {
     private var lifted: Bool { hovering || isDragging }
     private var width: CGFloat { SwitcherMetrics.baseCardWidth * scale }
     private var height: CGFloat { SwitcherMetrics.baseCardHeight * scale }
+    private var compactScale: CGFloat { min(scale, 1) }
+    private var labelSpacing: CGFloat { max(1, 3 * compactScale) }
+    private var labelFontSize: CGFloat { max(7, 9 * compactScale) }
+
+    /// card 会在末端整体 scale，因此先把“屏幕上的 48pt 上限”换算回基准坐标。
+    /// 同时给图标底部和右侧预留 inset，任何缩放倍率下都不会越过内容区。
+    private var appIconBaseSize: CGFloat {
+        let contentHeight = SwitcherMetrics.baseCardHeight - SwitcherMetrics.baseTitleBarHeight
+        let boundaryLimitedSize = contentHeight - SwitcherMetrics.baseAppIconInset
+        let displayCapInBaseCoordinates = SwitcherMetrics.maxAppIconDisplaySize / max(scale, 0.01)
+        return min(SwitcherMetrics.baseAppIconSize,
+                   boundaryLimitedSize,
+                   displayCapInBaseCoordinates)
+    }
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: labelSpacing) {
             // 卡片按基准尺寸绘制,再整体缩放,内部元素比例保持不变;外层 frame 预留缩放后的布局尺寸
             card
                 .frame(width: SwitcherMetrics.baseCardWidth, height: SwitcherMetrics.baseCardHeight)
@@ -115,7 +137,7 @@ private struct ThumbnailView: View {
                 .animation(.easeOut(duration: 0.15), value: hovering)
                 .animation(.easeOut(duration: 0.15), value: isDragging)
             Text(item.appName)
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: labelFontSize, weight: .semibold))
                 .foregroundColor(.white.opacity(0.92))
                 .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
                 .lineLimit(1)
@@ -141,7 +163,7 @@ private struct ThumbnailView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 4)
-            .frame(height: 8)
+            .frame(height: SwitcherMetrics.baseTitleBarHeight)
             .background(LinearGradient(colors: [Color(white: 0.96), Color(white: 0.91)],
                                        startPoint: .top, endPoint: .bottom))
 
@@ -162,10 +184,8 @@ private struct ThumbnailView: View {
                         RoundedRectangle(cornerRadius: 4).fill(Color.gray)
                     }
                 }
-                // 内容区高 32pt；图标同高可完整显示，右侧仍保留原有 3pt 留白。
-                .frame(width: SwitcherMetrics.baseAppIconSize,
-                       height: SwitcherMetrics.baseAppIconSize)
-                .padding(.trailing, 3)
+                .frame(width: appIconBaseSize, height: appIconBaseSize)
+                .padding([.trailing, .bottom], SwitcherMetrics.baseAppIconInset)
             }
         }
     }
