@@ -52,44 +52,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: manager.statusMessage, action: nil, keyEquivalent: ""))
-        for summary in manager.summaries {
-            menu.addItem(NSMenuItem(title: "　\(summary)", action: nil, keyEquivalent: ""))
-        }
-        menu.addItem(.separator())
         menu.addItem(makeHeightSliderItem())
         menu.addItem(makeCornerMenuItem())
         menu.addItem(.separator())
 
-        let toggleItem = NSMenuItem(title: "堆叠 / 恢复(鼠标所在屏幕)", action: #selector(toggleStack), keyEquivalent: "s")
+        let toggleItem = NSMenuItem(title: "Group windows", action: #selector(toggleStack), keyEquivalent: "s")
         toggleItem.keyEquivalentModifierMask = [.command, .option]
         toggleItem.target = self
         menu.addItem(toggleItem)
 
-        if manager.hasActiveStack {
-            let restackItem = NSMenuItem(title: "重新堆叠(纳入新窗口)", action: #selector(restack), keyEquivalent: "")
-            restackItem.target = self
-            menu.addItem(restackItem)
-
-            let restoreItem = NSMenuItem(title: "恢复所有屏幕", action: #selector(restoreAll), keyEquivalent: "")
-            restoreItem.target = self
-            menu.addItem(restoreItem)
-        }
-
         menu.addItem(.separator())
-        let quitItem = NSMenuItem(title: "退出 WindowMaster", action: #selector(quit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Exit", action: #selector(quit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
         statusItem.menu = menu
     }
 
-    /// 菜单里的"缩略图高度"滑块,拖动时实时调节切换条卡片高度
+    /// 菜单里的 Tab size 滑块,拖动时实时调节切换条卡片高度
     private func makeHeightSliderItem() -> NSMenuItem {
         let item = NSMenuItem()
         let width: CGFloat = 220
         let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 48))
 
-        let label = NSTextField(labelWithString: "缩略图高度")
+        let label = NSTextField(labelWithString: "Tab size")
         label.font = .menuFont(ofSize: 12)
         label.textColor = .secondaryLabelColor
         label.frame = NSRect(x: 14, y: 26, width: width - 28, height: 16)
@@ -111,9 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppSettings.shared.thumbnailHeight = CGFloat(sender.doubleValue)
     }
 
-    /// 菜单里的"缩略图位置"子菜单,四角切换,当前项打勾
+    /// 菜单里的 Tab location 子菜单,四角切换,当前项打勾
     private func makeCornerMenuItem() -> NSMenuItem {
-        let parent = NSMenuItem(title: "缩略图位置", action: nil, keyEquivalent: "")
+        let parent = NSMenuItem(title: "Tab location", action: nil, keyEquivalent: "")
         let submenu = NSMenu()
         for corner in StripCorner.allCases {
             let item = NSMenuItem(title: corner.title, action: #selector(cornerSelected(_:)), keyEquivalent: "")

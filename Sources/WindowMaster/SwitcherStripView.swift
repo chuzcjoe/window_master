@@ -7,8 +7,8 @@ enum SwitcherMetrics {
     static let baseCardHeight: CGFloat = 40
     static let baseTitleBarHeight: CGFloat = 8
     static let baseAppIconSize: CGFloat = 32
-    /// 图标最终显示尺寸的硬上限；卡片继续放大时图标不再同比膨胀。
-    static let maxAppIconDisplaySize: CGFloat = 48
+    /// 图标最终显示尺寸的硬上限；最右档也维持紧凑比例。
+    static let maxAppIconDisplaySize: CGFloat = 32
     static let baseAppIconInset: CGFloat = 3
     static let spacing: CGFloat = 6
     static let padding: CGFloat = 6

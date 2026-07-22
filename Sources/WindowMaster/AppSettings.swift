@@ -8,10 +8,10 @@ enum StripCorner: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .topLeft: return "左上"
-        case .bottomLeft: return "左下"
-        case .topRight: return "右上"
-        case .bottomRight: return "右下"
+        case .topLeft: return "Top left"
+        case .bottomLeft: return "Bottom left"
+        case .topRight: return "Top right"
+        case .bottomRight: return "Bottom right"
         }
     }
 
@@ -25,8 +25,9 @@ final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
     static let minHeight: CGFloat = 16
-    static let maxHeight: CGFloat = 96
-    static let defaultHeight: CGFloat = 40
+    /// 保持紧凑的可调范围；滑杆全程按实际高度线性变化。
+    static let maxHeight: CGFloat = 30
+    static let defaultHeight: CGFloat = 23
 
     private static let heightKey = "thumbnailHeight"
     private static let cornerKey = "stripCorner"
