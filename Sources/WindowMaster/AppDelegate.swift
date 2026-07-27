@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.toolTip = "WindowMaster — 窗口堆叠"
         manager.onStateChange = { [weak self] in self?.refreshUI() }
         HotKeyCenter.shared.register(keyCode: kVK_ANSI_S, modifiers: cmdKey | optionKey) { [weak self] in
-            self?.toggleStack()
+            self?.groupWindows()
         }
         refreshUI()
     }
@@ -25,16 +25,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
-    @objc private func toggleStack() {
+    @objc private func groupWindows() {
         guard AXIsProcessTrusted() else {
             promptForAccessibilityIfNeeded()
             return
         }
-        manager.toggle()
-    }
-
-    @objc private func restack() {
-        manager.restack()
+        manager.groupWindows()
     }
 
     @objc private func restoreAll() {
@@ -56,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(makeCornerMenuItem())
         menu.addItem(.separator())
 
-        let toggleItem = NSMenuItem(title: "Group windows", action: #selector(toggleStack), keyEquivalent: "s")
+        let toggleItem = NSMenuItem(title: "Group windows", action: #selector(groupWindows), keyEquivalent: "s")
         toggleItem.keyEquivalentModifierMask = [.command, .option]
         toggleItem.target = self
         menu.addItem(toggleItem)

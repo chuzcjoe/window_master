@@ -22,13 +22,18 @@ final class WindowManager {
         }
     }
 
-    func toggle() {
+    /// 将鼠标所在屏幕的窗口纳入管理。
+    /// 已有堆叠时只追加新窗口，不恢复或重建现有成员。
+    func groupWindows() {
         guard let screen = mouseScreen() else { return }
         let id = displayID(of: screen)
         if let stack = stacks[id], stack.isActive {
-            stacks[id] = nil
-            stack.restore()
-            statusMessage = "已恢复「\(screen.localizedName)」的窗口"
+            let previousCount = stack.count
+            stack.restack()
+            let addedCount = stack.count - previousCount
+            statusMessage = addedCount > 0
+                ? "已将 \(addedCount) 个新窗口加入「\(screen.localizedName)」"
+                : "「\(screen.localizedName)」没有新的窗口"
         } else {
             let stack = ScreenStack(screen: screen)
             stack.onStateChange = { [weak self] in self?.pruneAndNotify() }
@@ -41,17 +46,6 @@ final class WindowManager {
             }
         }
         onStateChange?()
-    }
-
-    func restack() {
-        guard let screen = mouseScreen() else { return }
-        if let stack = stacks[displayID(of: screen)], stack.isActive {
-            stack.restack()
-            statusMessage = "已堆叠「\(screen.localizedName)」\(stack.count) 个窗口"
-            onStateChange?()
-        } else {
-            toggle()
-        }
     }
 
     func restoreAll() {
