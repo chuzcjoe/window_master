@@ -4,8 +4,13 @@ import Combine
 struct SwitcherItem: Identifiable {
     let id: CGWindowID
     let appName: String
+    let customName: String?
     let title: String
     let icon: NSImage?
+
+    var displayName: String {
+        customName ?? appName
+    }
 }
 
 /// 缩略图切换条的数据源,由 WindowManager 更新、SwiftUI 视图订阅
@@ -13,6 +18,7 @@ final class SwitcherModel: ObservableObject {
     @Published var items: [SwitcherItem] = []
     @Published var activeID: CGWindowID?
     var onSelect: ((CGWindowID) -> Void)?
+    var onRename: ((CGWindowID, String?) -> Void)?
     var onClose: ((CGWindowID) -> Void)?
     var onUngroup: ((CGWindowID) -> Void)?
     /// 用户拖动缩略图重排后回调新的 id 顺序,由 ScreenStack 写回 order
@@ -24,6 +30,10 @@ final class SwitcherModel: ObservableObject {
 
     func close(_ id: CGWindowID) {
         onClose?(id)
+    }
+
+    func rename(_ id: CGWindowID, to name: String?) {
+        onRename?(id, name)
     }
 
     func ungroup(_ id: CGWindowID) {

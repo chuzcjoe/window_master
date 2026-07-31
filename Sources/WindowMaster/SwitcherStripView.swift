@@ -40,6 +40,7 @@ struct SwitcherStripView: View {
                               isDragging: item.id == draggingID,
                               scale: scale,
                               action: { model.select(item.id) },
+                              renameAction: { model.rename(item.id, to: $0) },
                               closeAction: { model.close(item.id) },
                               ungroupAction: { model.ungroup(item.id) })
                 .offset(x: item.id == draggingID ? dragOffset : 0)
@@ -95,6 +96,7 @@ private struct ThumbnailView: View {
     let isDragging: Bool
     let scale: CGFloat
     let action: () -> Void
+    let renameAction: (String?) -> Void
     let closeAction: () -> Void
     let ungroupAction: () -> Void
     @State private var hovering = false
@@ -136,7 +138,7 @@ private struct ThumbnailView: View {
                 .offset(y: hovering && !isDragging ? -2 : 0)
                 .animation(.easeOut(duration: 0.15), value: hovering)
                 .animation(.easeOut(duration: 0.15), value: isDragging)
-            Text(item.appName)
+            Text(item.displayName)
                 .font(.system(size: labelFontSize, weight: .semibold))
                 .foregroundColor(.white.opacity(0.92))
                 .shadow(color: .black.opacity(0.4), radius: 2, y: 1)
@@ -145,7 +147,10 @@ private struct ThumbnailView: View {
         }
         .contentShape(Rectangle())
         .overlay(
-            SecondaryClickMenuCatcher(closeAction: closeAction,
+            SecondaryClickMenuCatcher(currentName: item.displayName,
+                                      defaultName: item.appName,
+                                      renameAction: renameAction,
+                                      closeAction: closeAction,
                                       ungroupAction: ungroupAction)
         )
         .onTapGesture(perform: action)
@@ -195,17 +200,28 @@ private struct ThumbnailView: View {
 /// 次要点击。这里直接接住 AppKit 的右键事件；普通点击、悬停和拖动都返回 nil，
 /// 继续由下层 SwiftUI 视图处理。
 private struct SecondaryClickMenuCatcher: NSViewRepresentable {
+    let currentName: String
+    let defaultName: String
+    let renameAction: (String?) -> Void
     let closeAction: () -> Void
     let ungroupAction: () -> Void
 
     func makeNSView(context: Context) -> SecondaryClickCatcherView {
         let view = SecondaryClickCatcherView()
-        view.updateActions(close: closeAction, ungroup: ungroupAction)
+        view.updateActions(currentName: currentName,
+                           defaultName: defaultName,
+                           rename: renameAction,
+                           close: closeAction,
+                           ungroup: ungroupAction)
         return view
     }
 
     func updateNSView(_ nsView: SecondaryClickCatcherView, context: Context) {
-        nsView.updateActions(close: closeAction, ungroup: ungroupAction)
+        nsView.updateActions(currentName: currentName,
+                             defaultName: defaultName,
+                             rename: renameAction,
+                             close: closeAction,
+                             ungroup: ungroupAction)
     }
 }
 
@@ -214,7 +230,14 @@ private final class SecondaryClickCatcherView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    func updateActions(close: @escaping () -> Void, ungroup: @escaping () -> Void) {
+    func updateActions(currentName: String,
+                       defaultName: String,
+                       rename: @escaping (String?) -> Void,
+                       close: @escaping () -> Void,
+                       ungroup: @escaping () -> Void) {
+        menuTarget.currentName = currentName
+        menuTarget.defaultName = defaultName
+        menuTarget.renameAction = rename
         menuTarget.closeAction = close
         menuTarget.ungroupAction = ungroup
     }
@@ -247,6 +270,13 @@ private final class SecondaryClickCatcherView: NSView {
         let menu = NSMenu()
         menu.autoenablesItems = false
 
+        let renameItem = NSMenuItem(title: "重命名",
+                                    action: #selector(SecondaryClickMenuTarget.performRename),
+                                    keyEquivalent: "")
+        renameItem.target = menuTarget
+        menu.addItem(renameItem)
+        menu.addItem(.separator())
+
         let closeItem = NSMenuItem(title: "关闭窗口",
                                    action: #selector(SecondaryClickMenuTarget.performClose),
                                    keyEquivalent: "")
@@ -265,8 +295,36 @@ private final class SecondaryClickCatcherView: NSView {
 }
 
 private final class SecondaryClickMenuTarget: NSObject {
+    var currentName = ""
+    var defaultName = ""
+    var renameAction: (String?) -> Void = { _ in }
     var closeAction: () -> Void = {}
     var ungroupAction: () -> Void = {}
+
+    @objc func performRename() {
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        input.stringValue = currentName
+        input.placeholderString = defaultName
+
+        let alert = NSAlert()
+        alert.messageText = "重命名 Tab"
+        alert.informativeText = "输入空白名称将恢复显示应用名称。"
+        alert.alertStyle = .informational
+        alert.accessoryView = input
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+        alert.window.level = .floating
+        alert.window.initialFirstResponder = input
+
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async {
+            input.selectText(nil)
+        }
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let trimmedName = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        renameAction(trimmedName.isEmpty ? nil : trimmedName)
+    }
 
     @objc func performClose() {
         closeAction()

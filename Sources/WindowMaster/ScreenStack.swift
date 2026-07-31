@@ -11,6 +11,8 @@ final class ScreenStack {
     /// 缩略图显示顺序(堆叠时的 z 序,保持稳定)
     private var order: [CGWindowID] = []
     private var entries: [CGWindowID: AXWindow] = [:]
+    /// 当前分组内用户给 Tab 设置的名称；窗口离组后随成员一起清理。
+    private var customNames: [CGWindowID: String] = [:]
     private let focusObserver = FocusObserver()
     private let panel = SwitcherPanel()
     private let model = SwitcherModel()
@@ -31,6 +33,7 @@ final class ScreenStack {
     init(screen: NSScreen) {
         self.screen = screen
         model.onSelect = { [weak self] id in self?.selectWindow(id) }
+        model.onRename = { [weak self] id, name in self?.renameWindow(id, to: name) }
         model.onClose = { [weak self] id in self?.closeWindow(id) }
         model.onUngroup = { [weak self] id in self?.ungroupWindow(id) }
         model.onReorder = { [weak self] ids in self?.applyReorder(ids) }
@@ -122,6 +125,7 @@ final class ScreenStack {
         }
         entries.removeAll()
         order.removeAll()
+        customNames.removeAll()
         model.items = []
         model.activeID = nil
         isActive = false
@@ -216,6 +220,18 @@ final class ScreenStack {
 
     // MARK: - Tab 上下文操作
 
+    private func renameWindow(_ id: CGWindowID, to name: String?) {
+        guard isActive, entries[id] != nil else { return }
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedName, !trimmedName.isEmpty {
+            customNames[id] = trimmedName
+        } else {
+            customNames[id] = nil
+        }
+        refreshModel(activeID: model.activeID)
+        schedulePanelRefresh()
+    }
+
     private func closeWindow(_ id: CGWindowID) {
         guard isActive, let window = entries[id] else { return }
         cancelPendingTransition()
@@ -230,6 +246,7 @@ final class ScreenStack {
         cancelPendingTransition()
         suspendFocusHandling(for: 0.9)
         order.removeAll { $0 == id }
+        customNames[id] = nil
 
         let remainingActiveID = model.activeID == id ? nil : model.activeID
         model.activeID = remainingActiveID
@@ -292,6 +309,7 @@ final class ScreenStack {
             let app = NSRunningApplication(processIdentifier: window.pid)
             return SwitcherItem(id: id,
                                 appName: app?.localizedName ?? "App",
+                                customName: customNames[id],
                                 title: window.title,
                                 icon: app?.icon)
         }
@@ -317,6 +335,7 @@ final class ScreenStack {
     private func removeWindow(_ id: CGWindowID) {
         guard isActive, entries.removeValue(forKey: id) != nil else { return }
         order.removeAll { $0 == id }
+        customNames[id] = nil
         didShrink()
     }
 
@@ -326,6 +345,7 @@ final class ScreenStack {
         guard !ids.isEmpty else { return }
         for id in ids {
             entries.removeValue(forKey: id)
+            customNames[id] = nil
         }
         order.removeAll { ids.contains($0) }
         didShrink()
